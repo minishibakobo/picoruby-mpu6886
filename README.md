@@ -12,7 +12,7 @@ A pure Ruby implementation of MPU6886 6-axis IMU driver for PicoRuby.
 Add this line to your PicoRuby build configuration (`picoruby/build_config/xtensa-esp.rb`):
 
 ```ruby
-conf.gem github: 'bash0C7/picoruby-mpu6886', branch: 'main'
+conf.gem github: 'minishibakobo/picoruby-mpu6886', branch: 'main'
 ```
 
 ## Dependencies
