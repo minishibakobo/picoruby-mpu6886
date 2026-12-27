@@ -4,15 +4,15 @@ A pure Ruby implementation of MPU6886 6-axis IMU driver for PicoRuby.
 
 > **Compatibility:** the public API used by the
 > [mrubygirls Atom Matrix guide](https://mrubygirls.github.io/guides/esp32/atom_matrix/sensor_g_accel)
-> (`MPU6886.new(i2c)` + `mpu.acceleration`) is preserved exactly. Existing code
-> keeps working without changes.
+> (`MPU6886.new(i2c)` + `mpu.acceleration`) is stable.
 
 ## Installation
 
-Add this line to your PicoRuby build configuration (`picoruby/build_config/xtensa-esp.rb`):
+In the build config of your R2P2-ESP32 checkout (`components/picoruby-esp32/build_config/`), pinned to a
+commit of this repository:
 
 ```ruby
-conf.gem github: 'minishibakobo/picoruby-mpu6886', branch: 'main'
+conf.gem github: 'minishibakobo/picoruby-mpu6886', checksum_hash: '<commit of minishibakobo/picoruby-mpu6886>'
 ```
 
 ## Dependencies
@@ -85,7 +85,9 @@ mpu.latest_temperature     # last temp float, or nil
 ```
 
 Notes:
-- Works on both mruby/c and microruby (the gem detects via `RUBY_ENGINE`).
+- `start_sampling` picks the way to start a Task from `RUBY_ENGINE`, for mruby and for mruby/c. The tests cover mruby.
+- The interval is the one given to `start_sampling`; `configure_sampling` does not change it. To change it while
+  running, call `stop_sampling` and then `start_sampling` with the new interval.
 - Mixing the background sampler with synchronous `acceleration` calls is
   undefined — pick one strategy. Both share the same I2C bus.
 
@@ -108,8 +110,7 @@ loop do
 end
 ```
 
-`tick(now_ms)` accepts an optional explicit timestamp (used in host tests). On
-hardware it auto-reads `Machine.uptime_us / 1000` when `Machine` is available.
+`tick(now_ms)` accepts an explicit timestamp. Without one it reads `Machine.uptime_us / 1000`.
 
 ### Range configuration
 
@@ -152,18 +153,13 @@ end
 
 ## Development
 
-Host-side test suite uses CRuby + test-unit with a hand-rolled I2C double:
+The repository is a project of [`pico`](https://github.com/minishibakobo/picoruby-selfhost), which needs
+the PicoRuby in `pico.yml`. The tests run on its VM, with a fake I2C bus, and include the background
+Task sampler. They do not check a real sensor, nor mruby/c.
 
-```bash
-bundle install
-bundle exec rake test
+```console
+picorake test   # or rake test
 ```
-
-Tests cover initialization, narrow reads, the burst snapshot, `read_all` route,
-the tick-driven sampler, range setters, and motion analysis. The background
-`start_sampling` Task path is validated on real hardware (see
-`docs/superpowers/specs/2026-04-30-runtime-gem-modernization-design.md` §4.6),
-not host-side, because it depends on the mruby/c task scheduler.
 
 ## License
 

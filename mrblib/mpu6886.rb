@@ -45,8 +45,7 @@ class MPU6886
     GYRO_RANGE_2000DPS => 16.4
   }
 
-  # Default tick / start_sampling interval, used by init_sensor seed and as
-  # the configure_sampling kwarg default. Single source of truth.
+  # Default tick / start_sampling interval
   DEFAULT_SAMPLER_INTERVAL_MS = 20
 
   # Initialize
@@ -123,8 +122,7 @@ class MPU6886
   end
 
   # Read all sensor data at once via a single 14-byte I2C burst.
-  # Kept as a public-API alias of {#snapshot} for backward compatibility
-  # (referenced by the mrubygirls Atom Matrix guide and existing user code).
+  # The same as {#snapshot}.
   # @return [Hash] {accel: Hash, gyro: Hash, temp: Float}
   # @see #snapshot
   def read_all
@@ -159,7 +157,7 @@ class MPU6886
     }
   end
 
-  # Configure the sampling interval for both tick() and start_sampling().
+  # Configure the sampling interval of tick(). start_sampling takes its own.
   # @param interval_ms [Integer] minimum milliseconds between successive samples
   def configure_sampling(interval_ms: DEFAULT_SAMPLER_INTERVAL_MS)
     @sampler_interval_ms = interval_ms
@@ -169,7 +167,7 @@ class MPU6886
   # Performs one snapshot if at least @sampler_interval_ms have elapsed since
   # the last sample (or no sample has been taken yet); otherwise no-op.
   # @param now_ms [Integer, nil] current monotonic millisecond count.
-  #   Pass nil to use Machine.uptime_us / 1000 if available, else 0.
+  #   Pass nil to use Machine.uptime_us / 1000.
   #   The caller is responsible for monotonicity: passing a value smaller
   #   than the previous now_ms produces no-op behaviour rather than
   #   re-sampling. Production callers on R2P2-ESP32 should rely on the nil
@@ -242,16 +240,14 @@ class MPU6886
   # and updates the cached latest_* values. Idempotent: a second call with an
   # already-running sampler returns the existing Task handle.
   #
-  # Dual-engine: mruby/c does not forward blocks to Task#initialize, so we
-  # compile a script string and use Task.create. microruby (mruby) accepts a
-  # block on Task.new normally. Pattern lifted from picoruby-psg/mrblib/driver.rb.
+  # mruby/c does not forward blocks to Task#initialize, so it gets a compiled
+  # script through Task.create.
   #
-  # Cached latest_* values are reset to nil on start; the first sample arrives
-  # after one full interval_ms. Use #fresh? to gate access.
+  # Cached latest_* values are reset to nil on start. Use #fresh? to gate access.
   #
   # If a sampler is already running, this call is a no-op AND the interval_ms:
   # kwarg is ignored. To change interval at runtime: stop_sampling, then
-  # configure_sampling(interval_ms: ...), then start_sampling again.
+  # start_sampling(interval_ms: ...).
   #
   # Concurrency note: the global $__mpu6886_sampler_target is overwritten on
   # each call. Concurrent start_sampling from multiple MPU6886 instances is
@@ -310,8 +306,7 @@ class MPU6886
   # Task.pass is the load-bearing line. Without an explicit yield, the
   # mruby/c scheduler does not give the main task room to run between
   # iterations, and refcount-only memory pressure builds until either the
-  # Task hangs or the VM OOMs. sleep_ms alone is not sufficient on the
-  # picoruby-mrubyc version this gem currently targets.
+  # Task hangs or the VM OOMs. sleep_ms alone is not sufficient on mruby/c.
   def _run_sampler_loop
     interval_ms = @sampler_interval_ms
     while @sampler_running
@@ -321,8 +316,7 @@ class MPU6886
     end
   end
 
-  # Monotonic millisecond clock. Calls Machine.uptime_us directly; on host
-  # the test harness stubs Machine. Only callable from the main task context
+  # Monotonic millisecond clock. Only callable from the main task context
   # (synchronous tick() fallback) — invoking it from a background Task
   # silently kills the Task on mruby/c.
   def _now_ms

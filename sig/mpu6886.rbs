@@ -44,7 +44,7 @@ class MPU6886
 
   def initialize: (I2C i2c_instance) -> void
 
-  # Existing API (preserved; mrubygirls compatibility)
+  # Synchronous reads
   def acceleration: () -> vector_hash
   def gyroscope: () -> vector_hash
   def temperature: () -> Float
@@ -55,18 +55,18 @@ class MPU6886
   def tilt_angles: () -> tilt_data
   def motion_detected?: (?Float threshold) -> bool
 
-  # New: atomic burst snapshot
+  # Atomic burst snapshot
   def snapshot: () -> sensor_data
 
-  # New: tick-driven sampler
+  # Tick-driven sampler
   def configure_sampling: (?interval_ms: Integer) -> void
   def tick: (?Integer | nil now_ms) -> bool
 
-  # New: background Task sampler
+  # Background Task sampler
   def start_sampling: (?interval_ms: Integer) -> Task
   def stop_sampling: () -> void
 
-  # New: cached accessors (shared by tick and background sampler)
+  # Cached accessors (shared by tick and background sampler)
   def fresh?: () -> bool
   def latest_snapshot: () -> (sensor_data | nil)
   def latest_acceleration: () -> (vector_hash | nil)

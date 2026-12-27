@@ -1,56 +1,10 @@
-# test/mpu6886_test.rb
-$LOAD_PATH.unshift File.expand_path("../mrblib", __dir__)
+require "test_helper"
 
-# PicoRuby shim: sleep_ms is a Kernel-level method on-device.
-# Under CRuby it does not exist; stub it as a no-op for host tests.
 module Kernel
   def sleep_ms(_ms); end
 end
 
-# PicoRuby shim: 'i2c' is provided by the picoruby runtime as a built-in.
-# Under CRuby that file does not exist; mark it as already loaded so that
-# `require 'i2c'` in mrblib/mpu6886.rb is a no-op for host tests.
-$LOADED_FEATURES << "i2c" unless $LOADED_FEATURES.include?("i2c")
-
-# PicoRuby shim: Machine.uptime_us is the on-device monotonic microsecond
-# clock. _now_ms calls it directly (the runtime-detection guard was removed
-# because it caused silent Task death on mruby/c). Stub it for host tests.
-unless defined?(Machine)
-  module Machine
-    def self.uptime_us
-      0
-    end
-  end
-end
-
-require "test/unit"
-
-class FakeI2C
-  attr_reader :writes, :reads
-
-  def initialize
-    @writes = []
-    @reads = []
-    @read_queue = []
-  end
-
-  # Queue a canned response (a String of bytes) for the next read call.
-  def queue_read(bytes)
-    @read_queue << bytes
-  end
-
-  def write(addr, *args, **opts)
-    @writes << { addr: addr, args: args, opts: opts }
-    args.size
-  end
-
-  def read(addr, length, reg = nil, **opts)
-    @reads << { addr: addr, length: length, reg: reg, opts: opts }
-    @read_queue.shift || ("\x00".b * length)
-  end
-end
-
-class HarnessTest < Test::Unit::TestCase
+class HarnessTest < Picotest::Test
   def test_fake_i2c_records_writes
     i2c = FakeI2C.new
     i2c.write(0x68, 0x6B, 0x00)
@@ -67,9 +21,7 @@ class HarnessTest < Test::Unit::TestCase
   end
 end
 
-require "mpu6886"
-
-class MPU6886InitSamplerStateTest < Test::Unit::TestCase
+class MPU6886InitSamplerStateTest < Picotest::Test
   def setup
     @i2c = FakeI2C.new
     # WHO_AM_I returns CHIP_ID 0x19
@@ -98,7 +50,7 @@ class MPU6886InitSamplerStateTest < Test::Unit::TestCase
   end
 end
 
-class MPU6886SnapshotTest < Test::Unit::TestCase
+class MPU6886SnapshotTest < Picotest::Test
   def setup
     @i2c = FakeI2C.new
     @i2c.queue_read("\x19".b)            # WHO_AM_I
@@ -123,11 +75,11 @@ class MPU6886SnapshotTest < Test::Unit::TestCase
 
     snap = @mpu.snapshot
 
-    assert_equal 1, @i2c.reads.size, "expected exactly one I2C read"
+    assert_equal 1, @i2c.reads.size
     r = @i2c.reads.first
     assert_equal 0x68,  r[:addr]
     assert_equal 14,    r[:length]
-    assert_equal 0x3B,  r[:reg], "burst must start at REG_ACCEL_XOUT_H"
+    assert_equal 0x3B,  r[:reg]
 
     assert_in_delta 1.0, snap[:accel][:x], 1e-6
     assert_in_delta 0.0, snap[:accel][:y], 1e-6
@@ -153,7 +105,7 @@ class MPU6886SnapshotTest < Test::Unit::TestCase
   end
 end
 
-class MPU6886ReadAllBurstTest < Test::Unit::TestCase
+class MPU6886ReadAllBurstTest < Picotest::Test
   def setup
     @i2c = FakeI2C.new
     @i2c.queue_read("\x19".b)
@@ -167,23 +119,21 @@ class MPU6886ReadAllBurstTest < Test::Unit::TestCase
 
     result = @mpu.read_all
 
-    assert_equal 1, @i2c.reads.size,
-      "read_all must do exactly one I2C transaction (was three)"
+    assert_equal 1, @i2c.reads.size
     assert_equal 14, @i2c.reads.first[:length]
     assert_equal 0x3B, @i2c.reads.first[:reg]
 
-    # Return shape must be backward compatible
-    assert_kind_of Hash, result
-    assert_kind_of Hash, result[:accel]
+    assert_true result.is_a?(Hash)
+    assert_true result[:accel].is_a?(Hash)
     assert result[:accel].key?(:x)
     assert result[:accel].key?(:y)
     assert result[:accel].key?(:z)
-    assert_kind_of Hash, result[:gyro]
-    assert_kind_of Float, result[:temp]
+    assert_true result[:gyro].is_a?(Hash)
+    assert_true result[:temp].is_a?(Float)
   end
 end
 
-class MPU6886TickSamplerTest < Test::Unit::TestCase
+class MPU6886TickSamplerTest < Picotest::Test
   ZERO14 = ("\x00".b * 14).freeze
   ONEG14 = ([0x40, 0x00] + [0x00] * 12).pack("C*").freeze
 
@@ -219,7 +169,7 @@ class MPU6886TickSamplerTest < Test::Unit::TestCase
     @i2c.queue_read(ZERO14)
     assert_equal true, @mpu.tick(1000)            # interval=20ms default; first sample
     assert_equal false, @mpu.tick(1010)           # 10ms elapsed -> skip
-    assert_equal 1, @i2c.reads.size, "no second I2C read should fire inside the interval"
+    assert_equal 1, @i2c.reads.size
   end
 
   def test_tick_after_interval_samples_again
@@ -237,8 +187,8 @@ class MPU6886TickSamplerTest < Test::Unit::TestCase
     @i2c.queue_read(ZERO14)
     @i2c.queue_read(ZERO14)
     @mpu.tick(0)
-    assert_equal false, @mpu.tick(50),  "still within new 100ms interval"
-    assert_equal true,  @mpu.tick(150), "now beyond 100ms interval"
+    assert_equal false, @mpu.tick(50)
+    assert_equal true,  @mpu.tick(150)
   end
 
   def test_latest_acceleration_returns_cached_hash
@@ -250,5 +200,106 @@ class MPU6886TickSamplerTest < Test::Unit::TestCase
     assert_in_delta 1.0, a[:x], 1e-6
     assert_in_delta 0.0, g[:x], 1e-6
     assert_in_delta 25.0, t, 1e-6
+  end
+end
+
+class MPU6886NarrowReadTest < Picotest::Test
+  def setup
+    @i2c = FakeI2C.new
+    @i2c.queue_read("\x19".b)
+    @mpu = MPU6886.new(@i2c)
+    @i2c.writes.clear
+    @i2c.reads.clear
+  end
+
+  def queue_words(*words)
+    @i2c.queue_read(words.map { |w| [(w >> 8) & 0xFF, w & 0xFF] }.flatten.pack("C*"))
+  end
+
+  def test_acceleration_reads_6_bytes_and_returns_g
+    queue_words(16384, -16384, 8192)
+    assert_equal({ x: 1.0, y: -1.0, z: 0.5 }, @mpu.acceleration)
+    assert_equal [[0x3B, 6]], @i2c.reads.map { |r| [r[:reg], r[:length]] }
+  end
+
+  def test_gyroscope_reads_6_bytes_and_returns_degrees_per_second
+    queue_words(131, -262, 0)
+    assert_equal({ x: 1.0, y: -2.0, z: 0.0 }, @mpu.gyroscope)
+    assert_equal [[0x43, 6]], @i2c.reads.map { |r| [r[:reg], r[:length]] }
+  end
+
+  def test_temperature_reads_2_bytes_and_returns_celsius
+    queue_words(3268)
+    assert_in_delta 35.0, @mpu.temperature, 1e-6
+    assert_equal [[0x41, 2]], @i2c.reads.map { |r| [r[:reg], r[:length]] }
+  end
+
+  def test_accel_range_sets_the_register_and_the_scale
+    { MPU6886::ACCEL_RANGE_2G => 1.0, MPU6886::ACCEL_RANGE_4G => 2.0,
+      MPU6886::ACCEL_RANGE_8G => 4.0, MPU6886::ACCEL_RANGE_16G => 8.0 }.each do |range, g|
+      @mpu.accel_range = range
+      assert_equal [0x1C, range], @i2c.writes.last[:args]
+      queue_words(16384, 0, 0)
+      assert_equal g, @mpu.acceleration[:x]
+    end
+  end
+
+  def test_gyro_range_sets_the_register_and_the_scale
+    { MPU6886::GYRO_RANGE_250DPS => 131.0, MPU6886::GYRO_RANGE_500DPS => 65.5,
+      MPU6886::GYRO_RANGE_1000DPS => 32.8, MPU6886::GYRO_RANGE_2000DPS => 16.4 }.each do |range, lsb|
+      @mpu.gyro_range = range
+      assert_equal [0x1B, range], @i2c.writes.last[:args]
+      queue_words(6560, 0, 0)
+      assert_in_delta 6560 / lsb, @mpu.gyroscope[:x], 1e-6
+    end
+  end
+
+  def test_magnitude_combines_the_axes
+    queue_words(16384, 16384, 0)
+    assert_in_delta Math.sqrt(2), @mpu.magnitude, 1e-6
+  end
+
+  def test_tilt_angles_are_degrees
+    queue_words(0, 16384, 16384)
+    tilt = @mpu.tilt_angles
+    assert_in_delta 45.0, tilt[:pitch], 1e-6
+    assert_in_delta 0.0, tilt[:roll], 1e-6
+    queue_words(-16384, 0, 0)
+    assert_in_delta 90.0, @mpu.tilt_angles[:roll], 1e-6
+  end
+
+  def test_motion_is_detected_outside_the_threshold
+    2.times { queue_words(0, 0, 16384) }
+    assert_equal false, @mpu.motion_detected?
+    2.times { queue_words(0, 0, 18841) }
+    assert_equal true, @mpu.motion_detected?
+    2.times { queue_words(0, 0, 18841) }
+    assert_equal false, @mpu.motion_detected?(0.2)
+    2.times { queue_words(0, 0, 8192) }
+    assert_equal true, @mpu.motion_detected?
+  end
+end
+
+class MPU6886ErrorTest < Picotest::Test
+  def test_a_wrong_chip_id_raises_runtime_error
+    i2c = FakeI2C.new
+    i2c.queue_read("\x00".b)
+    assert_raise(RuntimeError) { MPU6886.new(i2c) }
+  end
+
+  def test_an_empty_read_raises_io_error
+    i2c = FakeI2C.new
+    i2c.queue_read("\x19".b)
+    mpu = MPU6886.new(i2c)
+    i2c.queue_read("")
+    assert_raise(IOError) { mpu.acceleration }
+  end
+
+  def test_a_failed_write_raises_io_error
+    i2c = FakeI2C.new
+    i2c.queue_read("\x19".b)
+    mpu = MPU6886.new(i2c)
+    i2c.define_singleton_method(:write) { |*_args, **_opts| 0 }
+    assert_raise(IOError) { mpu.accel_range = MPU6886::ACCEL_RANGE_2G }
   end
 end
