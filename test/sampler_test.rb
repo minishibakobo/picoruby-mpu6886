@@ -1,13 +1,12 @@
 require "test_helper"
 
 class SteadyI2C < FakeI2C
-  attr_accessor :accel_x
-  attr_reader :sampled_at
+  attr_accessor :accel_x, :steps
 
   def read(addr, length, reg = nil, **opts)
     super
     return "\x19".b if reg == 0x75
-    (@sampled_at ||= []) << Machine.uptime_us
+    @steps << :read if @steps
     [@accel_x >> 8, @accel_x & 0xFF].pack("C*") + "\x00".b * (length - 2)
   end
 end
@@ -42,9 +41,14 @@ class MPU6886SamplerTest < Picotest::Test
   end
 
   def test_waits_the_interval_between_samples
+    steps = @i2c.steps = []
+    @mpu.define_singleton_method(:sleep_ms) do |ms|
+      steps << ms
+      Kernel.sleep_ms(ms)
+    end
     @mpu.start_sampling(interval_ms: 50)
-    assert_true(wait_for { @i2c.sampled_at && @i2c.sampled_at.size >= 2 })
-    assert_true(@i2c.sampled_at[1] - @i2c.sampled_at[0] >= 45_000)
+    assert_true(wait_for { steps.size >= 3 })
+    assert_equal [:read, 50, :read], steps[0, 3]
   end
 
   def test_start_sampling_twice_returns_the_same_task
@@ -66,7 +70,8 @@ class MPU6886SamplerTest < Picotest::Test
     assert_equal false, @mpu.tick
 
     @mpu.configure_sampling(interval_ms: 1)
-    sleep_ms(5)
+    sampled_at = Machine.uptime_us
+    assert_true(wait_for { Machine.uptime_us - sampled_at > 2_000 })
     assert_equal true, @mpu.tick
   end
 end
